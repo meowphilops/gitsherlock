@@ -4,7 +4,12 @@ import typer
 from rich.console import Console
 from rich.table import Table
 
+from gitsherlock.analyzers.ruff import RuffAnalyzerError
+from gitsherlock.normalization.finding_normalizer import (
+    FindingNormalizationError,
+)
 from gitsherlock.repository.profiler import profile_repository
+from gitsherlock.scanning.orchestrator import ScanOrchestrator
 
 REPOSITORY_PATH_ARGUMENT = typer.Argument(
     Path("."),
@@ -66,3 +71,56 @@ def inspect(
     table.add_row("Python version", profile.python_version or "Not detected")
 
     console.print(table)
+
+
+@app.command()
+def scan(
+    path: Path = REPOSITORY_PATH_ARGUMENT,
+) -> None:
+    """Run static analysis against a repository."""
+
+    try:
+        result = ScanOrchestrator().scan(path)
+
+    except (
+        FileNotFoundError,
+        NotADirectoryError,
+        RuffAnalyzerError,
+        FindingNormalizationError,
+        ValueError,
+    ) as exc:
+        console.print(f"[red]Scan failed:[/red] {exc}")
+        raise typer.Exit(code=1) from exc
+
+    table = Table(
+        title=f"GitSherlock Scan Results — {result.repository.project_name}"
+    )
+
+    table.add_column("Finding ID", style="cyan")
+    table.add_column("Rule")
+    table.add_column("Severity")
+    table.add_column("Location")
+    table.add_column("Message")
+
+    for finding in result.findings:
+        location = (
+            f"{finding.file_path}:"
+            f"{finding.line}:"
+            f"{finding.column or '-'}"
+        )
+
+        table.add_row(
+            finding.finding_id,
+            finding.rule_id,
+            finding.analyzer_severity or "unknown",
+            location,
+            finding.message,
+        )
+
+    console.print(table)
+
+    console.print(
+        f"\n[bold]Scan completed.[/bold] "
+        f"Total findings: {result.total_findings}"
+    )
+
