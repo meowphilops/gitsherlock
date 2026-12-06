@@ -18,6 +18,7 @@ class Finding(BaseModel):
 
     analyzer: str
     rule_id: str
+    analyzer_severity: str | None = None
 
     message: str
     severity: Severity = Severity.UNKNOWN
