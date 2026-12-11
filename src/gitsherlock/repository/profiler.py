@@ -31,20 +31,11 @@ def profile_repository(path: Path) -> RepositoryProfile:
     if not root.is_dir():
         raise NotADirectoryError(f"Not a directory: {root}")
 
-    config_files = [
-        name for name in CONFIG_FILES
-        if (root / name).is_file()
-    ]
+    config_files = [name for name in CONFIG_FILES if (root / name).is_file()]
 
-    source_dirs = [
-        name for name in SOURCE_DIRS
-        if (root / name).is_dir()
-    ]
+    source_dirs = [name for name in SOURCE_DIRS if (root / name).is_dir()]
 
-    test_dirs = [
-        name for name in TEST_DIRS
-        if (root / name).is_dir()
-    ]
+    test_dirs = [name for name in TEST_DIRS if (root / name).is_dir()]
 
     git_path = root / ".git"
 

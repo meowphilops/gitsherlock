@@ -61,9 +61,7 @@ class RuffAnalyzer:
             ) from exc
 
         except OSError as exc:
-            raise RuffAnalyzerError(
-                f"Could not execute Ruff: {exc}"
-            ) from exc
+            raise RuffAnalyzerError(f"Could not execute Ruff: {exc}") from exc
 
         if result.returncode not in (0, 1):
             raise RuffAnalyzerError(
@@ -75,20 +73,13 @@ class RuffAnalyzer:
             raw_diagnostics = json.loads(result.stdout)
 
         except json.JSONDecodeError as exc:
-            raise RuffAnalyzerError(
-                "Ruff returned invalid JSON output."
-            ) from exc
+            raise RuffAnalyzerError("Ruff returned invalid JSON output.") from exc
 
         if not isinstance(raw_diagnostics, list):
-            raise RuffAnalyzerError(
-                "Expected Ruff diagnostics to be a JSON list."
-            )
+            raise RuffAnalyzerError("Expected Ruff diagnostics to be a JSON list.")
 
         try:
-            return [
-                RuffDiagnostic.model_validate(item)
-                for item in raw_diagnostics
-            ]
+            return [RuffDiagnostic.model_validate(item) for item in raw_diagnostics]
 
         except ValidationError as exc:
             raise RuffAnalyzerError(

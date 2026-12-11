@@ -1,4 +1,3 @@
-
 import re
 
 from gitsherlock.identifiers.finding_id_generator import (
@@ -24,10 +23,6 @@ def test_generates_unique_ids():
 def test_generates_multiple_unique_ids():
     generator = FindingIdGenerator()
 
-    finding_ids = {
-        generator.generate()
-        for _ in range(1000)
-    }
+    finding_ids = {generator.generate() for _ in range(1000)}
 
     assert len(finding_ids) == 1000
-

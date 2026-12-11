@@ -1,4 +1,3 @@
-
 import hashlib
 import json
 from pathlib import Path
@@ -20,23 +19,17 @@ class FingerprintGenerator:
         try:
             source_path.relative_to(root)
         except ValueError as exc:
-            raise ValueError(
-                "Finding source file is outside the repository."
-            ) from exc
+            raise ValueError("Finding source file is outside the repository.") from exc
 
         if not source_path.is_file():
             raise FileNotFoundError(
                 f"Finding source file does not exist: {finding.file_path}"
             )
 
-        lines = source_path.read_text(
-            encoding="utf-8"
-        ).splitlines()
+        lines = source_path.read_text(encoding="utf-8").splitlines()
 
         if finding.line > len(lines):
-            raise ValueError(
-                "Finding line number exceeds source file length."
-            )
+            raise ValueError("Finding line number exceeds source file length.")
 
         source_line = " ".join(lines[finding.line - 1].split())
 
@@ -54,7 +47,4 @@ class FingerprintGenerator:
             separators=(",", ":"),
         )
 
-        return hashlib.sha256(
-            canonical_data.encode("utf-8")
-        ).hexdigest()
-
+        return hashlib.sha256(canonical_data.encode("utf-8")).hexdigest()

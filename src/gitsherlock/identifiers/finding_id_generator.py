@@ -7,4 +7,3 @@ class FindingIdGenerator:
     def generate(self) -> str:
         unique_part = uuid4().hex[:12].upper()
         return f"GS-{unique_part}"
-

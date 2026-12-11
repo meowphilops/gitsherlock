@@ -1,4 +1,3 @@
-
 from pathlib import Path
 
 import pytest
@@ -38,7 +37,6 @@ def test_generates_deterministic_fingerprint(tmp_path):
     assert len(first) == 64
 
 
-
 def test_fingerprint_does_not_depend_on_line_number(tmp_path):
     source = tmp_path / "app" / "example.py"
     source.parent.mkdir()
@@ -53,7 +51,6 @@ def test_fingerprint_does_not_depend_on_line_number(tmp_path):
     second = generator.generate(create_finding(2), tmp_path)
 
     assert first == second
-
 
 
 def test_fingerprint_changes_when_source_line_changes(tmp_path):
@@ -102,4 +99,3 @@ def test_rejects_invalid_line_number(tmp_path):
 
     with pytest.raises(ValueError):
         generator.generate(create_finding(5), tmp_path)
-

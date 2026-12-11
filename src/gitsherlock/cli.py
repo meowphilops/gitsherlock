@@ -92,9 +92,7 @@ def scan(
         console.print(f"[red]Scan failed:[/red] {exc}")
         raise typer.Exit(code=1) from exc
 
-    table = Table(
-        title=f"GitSherlock Scan Results — {result.repository.project_name}"
-    )
+    table = Table(title=f"GitSherlock Scan Results — {result.repository.project_name}")
 
     table.add_column("Finding ID", style="cyan")
     table.add_column("Rule")
@@ -103,11 +101,7 @@ def scan(
     table.add_column("Message")
 
     for finding in result.findings:
-        location = (
-            f"{finding.file_path}:"
-            f"{finding.line}:"
-            f"{finding.column or '-'}"
-        )
+        location = f"{finding.file_path}:{finding.line}:{finding.column or '-'}"
 
         table.add_row(
             finding.finding_id,
@@ -120,7 +114,5 @@ def scan(
     console.print(table)
 
     console.print(
-        f"\n[bold]Scan completed.[/bold] "
-        f"Total findings: {result.total_findings}"
+        f"\n[bold]Scan completed.[/bold] Total findings: {result.total_findings}"
     )
-

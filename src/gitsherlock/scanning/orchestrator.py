@@ -29,9 +29,7 @@ class ScanOrchestrator:
         self._profiler = profiler or profile_repository
         self._analyzer = analyzer or RuffAnalyzer()
         self._normalizer = normalizer or FindingNormalizer()
-        self._fingerprints = (
-            fingerprint_generator or FingerprintGenerator()
-        )
+        self._fingerprints = fingerprint_generator or FingerprintGenerator()
         self._ids = id_generator or FindingIdGenerator()
 
     def scan(
@@ -76,4 +74,3 @@ class ScanOrchestrator:
             repository=profile,
             findings=findings,
         )
-

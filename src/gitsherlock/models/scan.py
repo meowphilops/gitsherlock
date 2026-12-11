@@ -12,4 +12,3 @@ class ScanResult(BaseModel):
     @property
     def total_findings(self) -> int:
         return len(self.findings)
-

@@ -42,14 +42,8 @@ class FindingNormalizer:
             file_path=relative_path,
             line=diagnostic.location.row,
             column=diagnostic.location.column,
-            end_line=(
-                diagnostic.end_location.row
-                if diagnostic.end_location
-                else None
-            ),
+            end_line=(diagnostic.end_location.row if diagnostic.end_location else None),
             end_column=(
-                diagnostic.end_location.column
-                if diagnostic.end_location
-                else None
+                diagnostic.end_location.column if diagnostic.end_location else None
             ),
         )

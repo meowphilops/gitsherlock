@@ -36,10 +36,7 @@ def create_diagnostic(
 
 def test_scan_returns_normalized_findings(tmp_path):
     source_file = tmp_path / "example.py"
-    source_file.write_text(
-        "import os\n"
-        "import sys\n"
-    )
+    source_file.write_text("import os\nimport sys\n")
 
     diagnostics = [
         create_diagnostic(source_file, "F401", 1),
@@ -56,14 +53,8 @@ def test_scan_returns_normalized_findings(tmp_path):
     assert result.findings[0].file_path == Path("example.py")
     assert result.findings[1].file_path == Path("example.py")
 
-    assert all(
-        finding.fingerprint
-        for finding in result.findings
-    )
-    assert all(
-        finding.finding_id.startswith("GS-")
-        for finding in result.findings
-    )
+    assert all(finding.fingerprint for finding in result.findings)
+    assert all(finding.finding_id.startswith("GS-") for finding in result.findings)
 
 
 def test_scan_returns_empty_result_when_no_findings(tmp_path):
@@ -92,7 +83,4 @@ def test_scan_propagates_analyzer_errors(tmp_path):
             raise RuffAnalyzerError("Ruff execution failed.")
 
     with pytest.raises(RuffAnalyzerError):
-        ScanOrchestrator(
-            analyzer=FailingAnalyzer()
-        ).scan(tmp_path)
-
+        ScanOrchestrator(analyzer=FailingAnalyzer()).scan(tmp_path)

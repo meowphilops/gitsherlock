@@ -2,9 +2,7 @@ from gitsherlock.repository.profiler import profile_repository
 
 
 def test_detects_python_project(tmp_path):
-    (tmp_path / "pyproject.toml").write_text(
-        "[project]\nname = 'sample'\n"
-    )
+    (tmp_path / "pyproject.toml").write_text("[project]\nname = 'sample'\n")
 
     (tmp_path / "src").mkdir()
     (tmp_path / "tests").mkdir()
