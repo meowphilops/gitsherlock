@@ -9,11 +9,18 @@ authors = [
 requires-python = ">=3.12"
 dependencies = [
     "alembic>=1.20.1",
+    "email-validator>=2.4.0",
+    "fastapi>=0.167.0",
+    "psycopg[binary]>=3.2,<4",
+    "pwdlib[argon2]>=0.4.2",
     "pydantic>=2.14.4",
+    "pyjwt>=2.15.1",
+    "python-dotenv>=1.2.4",
     "rich>=15.0.0",
     "ruff>=0.17.6",
     "sqlalchemy>=2.0,<3",
     "typer>=0.29.3",
+    "uvicorn[standard]>=0.56.0",
 ]
 
 [project.scripts]
@@ -25,5 +32,6 @@ build-backend = "uv_build"
 
 [dependency-groups]
 dev = [
+    "httpx>=0.29.0",
     "pytest>=9.2.0",
 ]

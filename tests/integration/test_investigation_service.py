@@ -321,40 +321,106 @@ def test_empty_successful_scan_resolves_active_findings(database):
     assert stored.status == "resolved"
 
 
-def test_integrity_error_rolls_back_entire_investigation(database):
+def test_integrity_error_rolls_back_all_investigation_changes(database):
     session, repository_id, root = database
     service = InvestigationService()
 
+    # First successful scan creates two existing findings.
     service.persist_scan(
         session,
         repository_id,
-        make_scan(root, [make_finding()]),
+        make_scan(
+            root,
+            [
+                make_finding(
+                    finding_id="GS-111111111111",
+                    fingerprint="fingerprint-001",
+                    message="Original message",
+                ),
+                make_finding(
+                    finding_id="GS-222222222222",
+                    fingerprint="fingerprint-002",
+                    message="Another existing finding",
+                ),
+            ],
+        ),
     )
+
+    original = get_stored_finding(
+        session,
+        repository_id,
+        "fingerprint-001",
+    )
+    original_last_seen_at = original.last_seen_at
 
     # End the transaction started by the SELECT query.
     session.commit()
 
-    conflicting_finding = make_finding(
-        finding_id="GS-111111111111",
-        fingerprint="fingerprint-002",
+    # The first finding gets updated.
+    # The second finding is omitted and would eventually be resolved.
+    # The new finding deliberately reuses an existing primary key,
+    # causing a database integrity error.
+    conflicting_scan = make_scan(
+        root,
+        [
+            make_finding(
+                finding_id="GS-999999999999",
+                fingerprint="fingerprint-001",
+                message="Updated message",
+            ),
+            make_finding(
+                finding_id="GS-222222222222",
+                fingerprint="fingerprint-003",
+                message="New finding",
+            ),
+        ],
     )
 
     with pytest.raises(IntegrityError):
         service.persist_scan(
             session,
             repository_id,
-            make_scan(root, [conflicting_finding]),
+            conflicting_scan,
         )
 
+    # The failed investigation must not be saved.
     investigation_count = session.scalar(
         select(func.count()).select_from(Investigation)
     )
 
+    assert investigation_count == 1
+
+    # The existing finding's update must have been rolled back.
+    original_after_failure = get_stored_finding(
+        session,
+        repository_id,
+        "fingerprint-001",
+    )
+
+    assert original_after_failure.message == "Original message"
+    assert original_after_failure.status == "active"
+    assert original_after_failure.last_seen_at == original_last_seen_at
+
+    # The conflicting new finding must not exist.
     new_finding = get_stored_finding(
+        session,
+        repository_id,
+        "fingerprint-003",
+    )
+
+    assert new_finding is None
+
+    # The previously existing second finding must still be active.
+    second_finding = get_stored_finding(
         session,
         repository_id,
         "fingerprint-002",
     )
 
-    assert investigation_count == 1
-    assert new_finding is None
+    assert second_finding is not None
+    assert second_finding.status == "active"
+
+    # Only the two association records from the first scan should remain.
+    link_count = session.scalar(select(func.count()).select_from(InvestigationFinding))
+
+    assert link_count == 2

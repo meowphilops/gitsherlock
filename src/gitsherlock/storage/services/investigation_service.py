@@ -30,7 +30,11 @@ class InvestigationService:
         """
 
         with session.begin():
-            repository = session.get(Repository, repository_id)
+            repository = session.scalar(
+                select(Repository)
+                .where(Repository.id == repository_id)
+                .with_for_update()
+            )
 
             if repository is None:
                 raise ValueError(f"Repository with ID {repository_id} does not exist.")
