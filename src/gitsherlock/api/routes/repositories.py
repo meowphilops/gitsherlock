@@ -1,3 +1,5 @@
+import logging
+
 from fastapi import APIRouter, HTTPException, status
 from sqlalchemy.exc import IntegrityError
 
@@ -12,10 +14,35 @@ from gitsherlock.storage.services.repository_service import (
     repository_service,
 )
 
+logger = logging.getLogger(__name__)
+
 router = APIRouter(
     prefix="/repositories",
     tags=["Repositories"],
 )
+
+
+def is_duplicate_repository_error(exc: IntegrityError) -> bool:
+    """Identify the repository-specific unique constraint violation."""
+
+    original_error = exc.orig
+
+    # PostgreSQL
+    diagnostic = getattr(original_error, "diag", None)
+    constraint_name = getattr(diagnostic, "constraint_name", None)
+
+    if constraint_name is not None:
+        return constraint_name == "uq_user_repository_path"
+
+    # SQLite
+    error_name = getattr(original_error, "sqlite_errorname", None)
+    error_message = str(original_error)
+
+    return (
+        error_name == "SQLITE_CONSTRAINT_UNIQUE"
+        and error_message
+        == "UNIQUE constraint failed: repositories.user_id, repositories.root_path"
+    )
 
 
 @router.post(
@@ -66,9 +93,17 @@ def register_repository(
         ) from exc
 
     except IntegrityError as exc:
+        if is_duplicate_repository_error(exc):
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="This repository is already registered.",
+            ) from exc
+
+        logger.exception("Unexpected integrity error during repository registration.")
+
         raise HTTPException(
-            status_code=status.HTTP_409_CONFLICT,
-            detail="This repository is already registered.",
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="Repository registration failed due to a database error.",
         ) from exc
 
     return repository
