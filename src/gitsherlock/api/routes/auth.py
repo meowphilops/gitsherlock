@@ -1,7 +1,8 @@
-from fastapi import APIRouter, HTTPException, status
+from fastapi import APIRouter, HTTPException, Request, status
 from sqlalchemy.exc import IntegrityError
 
 from gitsherlock.api.dependencies import CurrentUser, SessionDep
+from gitsherlock.api.limiter import limiter
 from gitsherlock.api.schemas.user import (
     TokenResponse,
     UserCreate,
@@ -20,7 +21,9 @@ router = APIRouter(prefix="/auth", tags=["Authentication"])
     response_model=UserResponse,
     status_code=status.HTTP_201_CREATED,
 )
+@limiter.limit("3/hour")
 def register_user(
+    request: Request,
     user_data: UserCreate,
     session: SessionDep,
 ) -> UserResponse:
@@ -48,7 +51,9 @@ def register_user(
     "/login",
     response_model=TokenResponse,
 )
+@limiter.limit("5/minute")
 def login_user(
+    request: Request,
     user_data: UserLogin,
     session: SessionDep,
 ) -> TokenResponse:

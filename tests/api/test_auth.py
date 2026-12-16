@@ -7,6 +7,7 @@ from fastapi.testclient import TestClient
 from sqlalchemy.orm import Session, sessionmaker
 
 from gitsherlock.api.dependencies import get_db
+from gitsherlock.api.limiter import limiter
 from gitsherlock.api.main import app
 from gitsherlock.auth.token import (
     ALGORITHM,
@@ -23,6 +24,7 @@ def jwt_client(
     """Use the real JWT dependency with an isolated test database."""
 
     original_overrides = app.dependency_overrides.copy()
+    limiter.reset()
 
     def override_get_db():
         with test_session_factory() as session:
@@ -35,6 +37,7 @@ def jwt_client(
         with TestClient(app) as test_client:
             yield test_client
     finally:
+        limiter.reset()
         app.dependency_overrides.clear()
         app.dependency_overrides.update(original_overrides)
 
@@ -275,3 +278,44 @@ def test_user_cannot_access_another_users_investigation_with_jwt(
 
     assert response.status_code == 404
     assert response.json()["detail"] == "Investigation not found."
+
+
+def test_login_rate_limit_returns_429_after_five_requests(
+    jwt_client: TestClient,
+):
+    payload = {
+        "email": "unknown@example.com",
+        "password": "incorrect_password_123",
+    }
+
+    for _ in range(5):
+        response = jwt_client.post("/auth/login", json=payload)
+        assert response.status_code == 401
+
+    response = jwt_client.post("/auth/login", json=payload)
+
+    assert response.status_code == 429
+
+
+def test_registration_rate_limit_returns_429_after_three_requests(
+    jwt_client: TestClient,
+):
+    for index in range(3):
+        response = jwt_client.post(
+            "/auth/register",
+            json={
+                "email": f"rate-limit-{index}@example.com",
+                "password": "secure_password_123",
+            },
+        )
+        assert response.status_code == 201
+
+    response = jwt_client.post(
+        "/auth/register",
+        json={
+            "email": "rate-limit-fourth@example.com",
+            "password": "secure_password_123",
+        },
+    )
+
+    assert response.status_code == 429
