@@ -1,4 +1,5 @@
 import os
+from pathlib import Path
 
 from dotenv import load_dotenv
 from sqlalchemy.engine import URL
@@ -48,3 +49,24 @@ def get_database_url(default_url: str) -> str:
     )
 
     return database_url.render_as_string(hide_password=False)
+
+
+def get_workspace_root() -> Path:
+    """Return the configured GitSherlock workspace directory."""
+
+    workspace_value = os.getenv(
+        "GITSHERLOCK_WORKSPACE",
+        "~/gitsherlock-workspace",
+    )
+
+    workspace_path = Path(workspace_value).expanduser()
+
+    try:
+        workspace_root = workspace_path.resolve(strict=True)
+    except FileNotFoundError as exc:
+        raise ValueError("GitSherlock workspace directory does not exist.") from exc
+
+    if not workspace_root.is_dir():
+        raise ValueError("GitSherlock workspace path must be a directory.")
+
+    return workspace_root

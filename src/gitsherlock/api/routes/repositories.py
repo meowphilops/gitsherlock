@@ -8,6 +8,7 @@ from gitsherlock.api.schemas.repository import (
 )
 from gitsherlock.storage.services.repository_service import (
     RepositoryAlreadyRegisteredError,
+    RepositoryOutsideWorkspaceError,
     repository_service,
 )
 
@@ -37,6 +38,12 @@ def register_repository(
     except RepositoryAlreadyRegisteredError as exc:
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
+            detail=str(exc),
+        ) from exc
+
+    except RepositoryOutsideWorkspaceError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
             detail=str(exc),
         ) from exc
 

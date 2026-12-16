@@ -1,5 +1,3 @@
-from pathlib import Path
-
 from fastapi import APIRouter, HTTPException, status
 from sqlalchemy import select
 
@@ -22,6 +20,10 @@ from gitsherlock.storage.orm import (
 )
 from gitsherlock.storage.services.investigation_service import (
     InvestigationService,
+)
+from gitsherlock.storage.services.repository_service import (
+    RepositoryOutsideWorkspaceError,
+    repository_service,
 )
 
 router = APIRouter(
@@ -58,13 +60,36 @@ def create_investigation(
         )
 
     repository_id = repository.id
-    repository_path = repository.root_path
+
+    # Revalidate the repository path before scanning.
+    try:
+        repository_path = repository_service.validate_repository_path(
+            repository.root_path
+        )
+
+    except FileNotFoundError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Repository path does not exist.",
+        ) from exc
+
+    except NotADirectoryError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Repository path must be a directory.",
+        ) from exc
+
+    except RepositoryOutsideWorkspaceError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=str(exc),
+        ) from exc
 
     # End the read transaction before running the scan.
     session.commit()
 
     try:
-        scan_result = ScanOrchestrator().scan(Path(repository_path))
+        scan_result = ScanOrchestrator().scan(repository_path)
 
     except FileNotFoundError as exc:
         raise HTTPException(

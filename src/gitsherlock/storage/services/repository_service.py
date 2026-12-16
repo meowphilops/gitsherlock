@@ -5,6 +5,7 @@ from sqlalchemy.orm import Session
 
 from gitsherlock.models.repository import RepositoryProfile
 from gitsherlock.repository.profiler import profile_repository
+from gitsherlock.storage.config import get_workspace_root
 from gitsherlock.storage.orm import Repository
 
 
@@ -12,8 +13,38 @@ class RepositoryAlreadyRegisteredError(Exception):
     """Raised when a repository is already registered for a user."""
 
 
+class RepositoryOutsideWorkspaceError(ValueError):
+    """Raised when a repository is outside the configured workspace."""
+
+
 class RepositoryService:
     """Handle repository registration and retrieval."""
+
+    @staticmethod
+    def validate_repository_path(root_path: str | Path) -> Path:
+        """Resolve and validate a repository path against the workspace."""
+
+        workspace_root = get_workspace_root()
+
+        try:
+            repository_path = Path(root_path).expanduser().resolve(strict=True)
+        except FileNotFoundError as exc:
+            raise FileNotFoundError("Repository path does not exist.") from exc
+
+        if not repository_path.is_dir():
+            raise NotADirectoryError("Repository path must be a directory.")
+
+        if repository_path == workspace_root:
+            raise RepositoryOutsideWorkspaceError(
+                "The workspace root itself cannot be registered."
+            )
+
+        if not repository_path.is_relative_to(workspace_root):
+            raise RepositoryOutsideWorkspaceError(
+                "Repository must be located inside the configured workspace."
+            )
+
+        return repository_path
 
     def register_repository(
         self,
@@ -21,7 +52,9 @@ class RepositoryService:
         user_id: int,
         root_path: str,
     ) -> Repository:
-        profile: RepositoryProfile = profile_repository(Path(root_path).expanduser())
+        repository_path = self.validate_repository_path(root_path)
+
+        profile: RepositoryProfile = profile_repository(repository_path)
 
         normalized_path = str(profile.root)
 

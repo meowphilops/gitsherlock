@@ -60,22 +60,25 @@ def test_create_investigation_for_owned_repository(
     client,
     db_session: Session,
     test_user: User,
-    tmp_path,
+    workspace_root,
     monkeypatch,
 ):
+    repository_path = workspace_root / "test-repository"
+    repository_path.mkdir()
+
     repository = create_repository(
         db_session,
         test_user,
-        str(tmp_path.resolve()),
+        str(repository_path.resolve()),
     )
 
     scan_result = ScanResult(
-        repository=profile_repository(tmp_path),
+        repository=profile_repository(repository_path),
         findings=[],
     )
 
     def mock_scan(self, path):
-        assert path == tmp_path
+        assert path == repository_path.resolve()
         return scan_result
 
     monkeypatch.setattr(
@@ -308,13 +311,16 @@ def test_failed_scan_does_not_create_investigation(
     client,
     db_session: Session,
     test_user: User,
-    tmp_path,
+    workspace_root,
     monkeypatch,
 ):
+    repository_path = workspace_root / "failed-scan-repository"
+    repository_path.mkdir()
+
     repository = create_repository(
         db_session,
         test_user,
-        str(tmp_path.resolve()),
+        str(repository_path.resolve()),
     )
 
     def failed_scan(self, path):
@@ -425,9 +431,9 @@ def test_investigation_rejects_missing_repository_path(
     client,
     db_session: Session,
     test_user: User,
-    tmp_path,
+    workspace_root,
 ):
-    repository_path = tmp_path / "deleted-repository"
+    repository_path = workspace_root / "deleted-repository"
     repository_path.mkdir()
 
     repository = create_repository(
@@ -446,7 +452,104 @@ def test_investigation_rejects_missing_repository_path(
 
     assert response.status_code == 400
     assert response.json()["detail"] == "Repository path does not exist."
-    assert str(tmp_path) not in response.text
+    assert str(workspace_root) not in response.text
+
+    investigations = db_session.scalars(
+        select(Investigation).where(Investigation.repository_id == repository.id)
+    ).all()
+
+    assert investigations == []
+
+
+def test_investigation_rejects_repository_moved_outside_workspace(
+    client,
+    db_session: Session,
+    test_user: User,
+    workspace_root,
+    tmp_path,
+    monkeypatch,
+):
+    repository_path = workspace_root / "movable-repository"
+    repository_path.mkdir()
+
+    repository = create_repository(
+        db_session,
+        test_user,
+        str(repository_path.resolve()),
+    )
+
+    external_path = tmp_path / "external-repository"
+    repository_path.rename(external_path)
+
+    repository.root_path = str(external_path.resolve())
+    db_session.commit()
+
+    def unexpected_scan(self, path):
+        raise AssertionError("Scan must not run outside the workspace.")
+
+    monkeypatch.setattr(
+        investigations_route.ScanOrchestrator,
+        "scan",
+        unexpected_scan,
+    )
+
+    response = client.post(
+        "/investigations",
+        headers={"X-Test-User-ID": str(test_user.id)},
+        json={"repository_id": repository.id},
+    )
+
+    assert response.status_code == 400
+    assert response.json()["detail"] == (
+        "Repository must be located inside the configured workspace."
+    )
+
+    investigations = db_session.scalars(
+        select(Investigation).where(Investigation.repository_id == repository.id)
+    ).all()
+
+    assert investigations == []
+
+
+def test_investigation_rejects_external_symlink(
+    client,
+    db_session: Session,
+    test_user: User,
+    workspace_root,
+    tmp_path,
+    monkeypatch,
+):
+    external_path = tmp_path / "external-repository"
+    external_path.mkdir()
+
+    symlink_path = workspace_root / "linked-repository"
+    symlink_path.symlink_to(external_path, target_is_directory=True)
+
+    repository = create_repository(
+        db_session,
+        test_user,
+        str(symlink_path),
+    )
+
+    def unexpected_scan(self, path):
+        raise AssertionError("Scan must not run through an external symlink.")
+
+    monkeypatch.setattr(
+        investigations_route.ScanOrchestrator,
+        "scan",
+        unexpected_scan,
+    )
+
+    response = client.post(
+        "/investigations",
+        headers={"X-Test-User-ID": str(test_user.id)},
+        json={"repository_id": repository.id},
+    )
+
+    assert response.status_code == 400
+    assert response.json()["detail"] == (
+        "Repository must be located inside the configured workspace."
+    )
 
     investigations = db_session.scalars(
         select(Investigation).where(Investigation.repository_id == repository.id)

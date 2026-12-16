@@ -16,6 +16,16 @@ from gitsherlock.storage.orm.database import (
 
 
 @pytest.fixture
+def workspace_root(tmp_path, monkeypatch):
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+
+    monkeypatch.setenv("GITSHERLOCK_WORKSPACE", str(workspace))
+
+    return workspace
+
+
+@pytest.fixture
 def test_engine(tmp_path):
     database_path = tmp_path / "test.db"
     engine = create_database_engine(f"sqlite:///{database_path}")
