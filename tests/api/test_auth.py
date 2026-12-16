@@ -207,3 +207,71 @@ def test_login_accepts_normalized_email(
     assert response.status_code == 200
     assert "access_token" in response.json()
     assert response.json()["token_type"] == "bearer"
+
+
+def test_repositories_endpoint_rejects_missing_token(
+    jwt_client: TestClient,
+):
+    response = jwt_client.get("/repositories")
+
+    assert response.status_code == 401
+
+
+def test_repositories_endpoint_accepts_valid_jwt(
+    jwt_client: TestClient,
+    test_user: User,
+):
+    token = create_access_token(test_user.id)
+
+    response = jwt_client.get(
+        "/repositories",
+        headers={"Authorization": f"Bearer {token}"},
+    )
+
+    assert response.status_code == 200
+    assert response.json() == []
+
+
+def test_user_cannot_access_another_users_investigation_with_jwt(
+    jwt_client: TestClient,
+    test_session_factory: sessionmaker[Session],
+    test_user: User,
+):
+    from gitsherlock.storage.orm import Investigation, Repository
+
+    with test_session_factory() as session:
+        second_user = User(
+            email="jwt-second@example.com",
+            password_hash="test_password_hash",
+        )
+        session.add(second_user)
+        session.flush()
+
+        repository = Repository(
+            user_id=second_user.id,
+            name="Private Repository",
+            root_path="/tmp/private-repository",
+        )
+        session.add(repository)
+        session.flush()
+
+        investigation = Investigation(
+            repository_id=repository.id,
+            started_at=datetime.now(UTC),
+            completed_at=datetime.now(UTC),
+            status="completed",
+        )
+        session.add(investigation)
+        session.commit()
+
+        investigation_id = investigation.id
+
+    token = create_access_token(test_user.id)
+
+    response = jwt_client.get(
+        f"/investigations/{investigation_id}",
+        headers={"Authorization": f"Bearer {token}"},
+    )
+
+    assert response.status_code == 404
+    assert response.json()["detail"] == "Investigation not found."
