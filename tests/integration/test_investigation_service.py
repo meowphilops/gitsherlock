@@ -424,3 +424,72 @@ def test_integrity_error_rolls_back_all_investigation_changes(database):
     link_count = session.scalar(select(func.count()).select_from(InvestigationFinding))
 
     assert link_count == 2
+
+
+def test_session_can_be_reused_after_transaction_rollback(database):
+    session, repository_id, root = database
+    service = InvestigationService()
+
+    # Create an initial finding.
+    service.persist_scan(
+        session,
+        repository_id,
+        make_scan(root, [make_finding()]),
+    )
+
+    # End the transaction started by the following SELECT.
+    session.commit()
+
+    # Trigger an integrity error using an existing finding ID.
+    conflicting_scan = make_scan(
+        root,
+        [
+            make_finding(
+                finding_id="GS-999999999999",
+                fingerprint="fingerprint-002",
+            ),
+            make_finding(
+                finding_id="GS-111111111111",
+                fingerprint="fingerprint-003",
+            ),
+        ],
+    )
+
+    with pytest.raises(IntegrityError):
+        service.persist_scan(
+            session,
+            repository_id,
+            conflicting_scan,
+        )
+
+    # Verify the session can execute queries after rollback.
+    stored_count = session.scalar(select(func.count()).select_from(ORMFinding))
+    assert stored_count == 1
+
+    session.commit()
+
+    # Reuse the same session for another successful scan.
+    investigation = service.persist_scan(
+        session,
+        repository_id,
+        make_scan(
+            root,
+            [
+                make_finding(
+                    finding_id="GS-222222222222",
+                    fingerprint="fingerprint-002",
+                )
+            ],
+        ),
+    )
+
+    assert investigation.status == "completed"
+
+    recovered_finding = get_stored_finding(
+        session,
+        repository_id,
+        "fingerprint-002",
+    )
+
+    assert recovered_finding is not None
+    assert recovered_finding.status == "active"
