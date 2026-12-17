@@ -14,19 +14,91 @@ from gitsherlock.storage.orm import (
     Repository,
 )
 
+ALLOWED_FAILURE_REASONS = frozenset(
+    {
+        "Repository path does not exist.",
+        "Repository path must be a directory.",
+        "Repository path is outside the configured workspace.",
+        "Static analysis is temporarily unavailable.",
+        "Repository could not be scanned due to invalid input.",
+        "Investigation results could not be persisted.",
+        "Investigation failed due to an internal error.",
+    }
+)
+
 
 class InvestigationService:
-    """Persist successful GitSherlock scans and their findings."""
+    """Manage investigation lifecycle and persist scan findings."""
+
+    def start_investigation(
+        self,
+        session: Session,
+        repository_id: int,
+    ) -> Investigation:
+        """Create and commit a running investigation before scanning."""
+
+        with session.begin():
+            repository = session.get(Repository, repository_id)
+
+            if repository is None:
+                raise ValueError(f"Repository with ID {repository_id} does not exist.")
+
+            investigation = Investigation(
+                repository_id=repository_id,
+                status="running",
+            )
+            session.add(investigation)
+            session.flush()
+
+        return investigation
+
+    def fail_investigation(
+        self,
+        session: Session,
+        investigation_id: int,
+        failure_reason: str,
+    ) -> Investigation:
+        """Mark a running investigation as failed using an approved reason."""
+
+        if failure_reason not in ALLOWED_FAILURE_REASONS:
+            raise ValueError("Invalid investigation failure reason.")
+
+        with session.begin():
+            investigation = session.scalar(
+                select(Investigation)
+                .where(Investigation.id == investigation_id)
+                .with_for_update()
+            )
+
+            if investigation is None:
+                raise ValueError(
+                    f"Investigation with ID {investigation_id} does not exist."
+                )
+
+            if investigation.status != "running":
+                raise ValueError("Only running investigations can be marked as failed.")
+
+            investigation.status = "failed"
+            investigation.completed_at = datetime.now(UTC)
+            investigation.failure_reason = failure_reason
+
+        return investigation
 
     def persist_scan(
         self,
         session: Session,
         repository_id: int,
         scan_result: ScanResult,
+        *,
+        investigation_id: int | None = None,
     ) -> Investigation:
-        """Persist a completed scan in a single transaction.
+        """Persist scan findings and complete an investigation atomically.
 
         The caller must provide a fresh session with no active transaction.
+
+        When investigation_id is provided, the existing running investigation
+        is completed. Without it, a new investigation is created for backwards
+        compatibility with direct service callers.
         """
 
         with session.begin():
@@ -52,15 +124,34 @@ class InvestigationService:
             if len(fingerprints) != len(set(fingerprints)):
                 raise ValueError("Scan contains duplicate finding fingerprints.")
 
-            seen_fingerprints = set(fingerprints)
             now = datetime.now(UTC)
 
-            investigation = Investigation(
-                repository_id=repository_id,
-                status="running",
-            )
-            session.add(investigation)
-            session.flush()
+            if investigation_id is None:
+                investigation = Investigation(
+                    repository_id=repository_id,
+                    status="running",
+                )
+                session.add(investigation)
+                session.flush()
+            else:
+                investigation = session.scalar(
+                    select(Investigation)
+                    .where(
+                        Investigation.id == investigation_id,
+                        Investigation.repository_id == repository_id,
+                    )
+                    .with_for_update()
+                )
+
+                if investigation is None:
+                    raise ValueError(
+                        "Investigation does not belong to the specified repository."
+                    )
+
+                if investigation.status != "running":
+                    raise ValueError("Only running investigations can be completed.")
+
+            seen_fingerprints = set(fingerprints)
 
             for finding in scan_result.findings:
                 existing = session.scalar(
@@ -132,5 +223,9 @@ class InvestigationService:
 
             investigation.status = "completed"
             investigation.completed_at = now
+            investigation.failure_reason = None
 
         return investigation
+
+
+investigation_service = InvestigationService()

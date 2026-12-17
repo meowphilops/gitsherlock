@@ -34,6 +34,7 @@ class InvestigationResponse(BaseModel):
     started_at: datetime
     completed_at: datetime | None
     status: str
+    failure_reason: str | None
 
 
 class InvestigationFindingResponse(BaseModel):

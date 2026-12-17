@@ -1,5 +1,8 @@
+import logging
+
 from fastapi import APIRouter, HTTPException, status
 from sqlalchemy import select
+from sqlalchemy.exc import SQLAlchemyError
 
 from gitsherlock.analyzers.ruff import RuffAnalyzerError
 from gitsherlock.api.dependencies import CurrentUser, SessionDep
@@ -26,12 +29,34 @@ from gitsherlock.storage.services.repository_service import (
     repository_service,
 )
 
+logger = logging.getLogger(__name__)
+
 router = APIRouter(
     prefix="/investigations",
     tags=["Investigations"],
 )
 
 investigation_service = InvestigationService()
+
+
+def mark_investigation_failed(
+    session: SessionDep,
+    investigation_id: int,
+    failure_reason: str,
+) -> None:
+    """Attempt to persist a sanitized investigation failure."""
+
+    try:
+        investigation_service.fail_investigation(
+            session=session,
+            investigation_id=investigation_id,
+            failure_reason=failure_reason,
+        )
+    except Exception:
+        logger.exception(
+            "Could not mark investigation %s as failed.",
+            investigation_id,
+        )
 
 
 @router.post(
@@ -44,7 +69,7 @@ def create_investigation(
     current_user: CurrentUser,
     session: SessionDep,
 ) -> Investigation:
-    """Scan an owned repository and persist the successful investigation."""
+    """Scan an owned repository and persist its investigation history."""
 
     repository = session.scalar(
         select(Repository).where(
@@ -61,74 +86,157 @@ def create_investigation(
 
     repository_id = repository.id
 
-    # Revalidate the repository path before scanning.
+    # End the repository lookup transaction before creating the investigation.
+    session.commit()
+
+    investigation = investigation_service.start_investigation(
+        session=session,
+        repository_id=repository_id,
+    )
+    investigation_id = investigation.id
+
+    # Revalidate the repository path after creating the history record.
     try:
         repository_path = repository_service.validate_repository_path(
             repository.root_path
         )
 
     except FileNotFoundError as exc:
+        mark_investigation_failed(
+            session,
+            investigation_id,
+            "Repository path does not exist.",
+        )
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="Repository path does not exist.",
         ) from exc
 
     except NotADirectoryError as exc:
+        mark_investigation_failed(
+            session,
+            investigation_id,
+            "Repository path must be a directory.",
+        )
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="Repository path must be a directory.",
         ) from exc
 
     except RepositoryOutsideWorkspaceError as exc:
+        mark_investigation_failed(
+            session,
+            investigation_id,
+            "Repository path is outside the configured workspace.",
+        )
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail=str(exc),
+            detail="Repository path is outside the configured workspace.",
         ) from exc
-
-    # End the read transaction before running the scan.
-    session.commit()
 
     try:
         scan_result = ScanOrchestrator().scan(repository_path)
 
     except FileNotFoundError as exc:
+        mark_investigation_failed(
+            session,
+            investigation_id,
+            "Repository path does not exist.",
+        )
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="Repository path does not exist.",
         ) from exc
 
     except NotADirectoryError as exc:
+        mark_investigation_failed(
+            session,
+            investigation_id,
+            "Repository path must be a directory.",
+        )
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="Repository path must be a directory.",
         ) from exc
 
     except ValueError as exc:
+        mark_investigation_failed(
+            session,
+            investigation_id,
+            "Repository could not be scanned due to invalid input.",
+        )
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="Repository could not be scanned due to invalid input.",
         ) from exc
 
     except RuffAnalyzerError as exc:
+        mark_investigation_failed(
+            session,
+            investigation_id,
+            "Static analysis is temporarily unavailable.",
+        )
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
             detail="Static analysis is temporarily unavailable.",
         ) from exc
 
+    except Exception as exc:
+        logger.exception(
+            "Unexpected error while scanning repository %s.",
+            repository_id,
+        )
+        mark_investigation_failed(
+            session,
+            investigation_id,
+            "Investigation failed due to an internal error.",
+        )
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="Investigation failed due to an internal error.",
+        ) from exc
+
     try:
-        investigation = investigation_service.persist_scan(
+        return investigation_service.persist_scan(
             session=session,
             repository_id=repository_id,
             scan_result=scan_result,
+            investigation_id=investigation_id,
         )
 
     except ValueError as exc:
+        mark_investigation_failed(
+            session,
+            investigation_id,
+            "Investigation results could not be persisted.",
+        )
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
             detail="Investigation results could not be persisted.",
         ) from exc
 
-    return investigation
+    except SQLAlchemyError:
+        mark_investigation_failed(
+            session,
+            investigation_id,
+            "Investigation results could not be persisted.",
+        )
+        raise
+
+    except Exception as exc:
+        logger.exception(
+            "Unexpected error while persisting investigation %s.",
+            investigation_id,
+        )
+        mark_investigation_failed(
+            session,
+            investigation_id,
+            "Investigation failed due to an internal error.",
+        )
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="Investigation failed due to an internal error.",
+        ) from exc
 
 
 @router.get(

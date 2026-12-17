@@ -493,3 +493,154 @@ def test_session_can_be_reused_after_transaction_rollback(database):
 
     assert recovered_finding is not None
     assert recovered_finding.status == "active"
+
+
+def test_start_investigation_creates_running_record(database):
+    session, repository_id, _root = database
+    service = InvestigationService()
+
+    investigation = service.start_investigation(
+        session,
+        repository_id,
+    )
+
+    assert investigation.id is not None
+    assert investigation.repository_id == repository_id
+    assert investigation.status == "running"
+    assert investigation.completed_at is None
+    assert investigation.failure_reason is None
+
+
+def test_fail_investigation_records_failure_details(database):
+    session, repository_id, _root = database
+    service = InvestigationService()
+
+    investigation = service.start_investigation(
+        session,
+        repository_id,
+    )
+
+    failed = service.fail_investigation(
+        session,
+        investigation.id,
+        "Static analysis is temporarily unavailable.",
+    )
+
+    assert failed.id == investigation.id
+    assert failed.status == "failed"
+    assert failed.completed_at is not None
+    assert failed.failure_reason == "Static analysis is temporarily unavailable."
+
+
+def test_fail_investigation_rejects_unapproved_failure_reason(database):
+    session, repository_id, _root = database
+    service = InvestigationService()
+
+    investigation = service.start_investigation(
+        session,
+        repository_id,
+    )
+
+    with pytest.raises(ValueError, match="Invalid investigation failure reason"):
+        service.fail_investigation(
+            session,
+            investigation.id,
+            "Database password leaked: secret-value",
+        )
+
+    stored = session.get(Investigation, investigation.id)
+
+    assert stored.status == "running"
+    assert stored.completed_at is None
+    assert stored.failure_reason is None
+
+
+def test_completed_investigation_cannot_be_marked_failed(database):
+    session, repository_id, root = database
+    service = InvestigationService()
+
+    investigation = service.persist_scan(
+        session,
+        repository_id,
+        make_scan(root, []),
+    )
+
+    with pytest.raises(ValueError, match="Only running investigations"):
+        service.fail_investigation(
+            session,
+            investigation.id,
+            "Investigation failed due to an internal error.",
+        )
+
+    assert investigation.status == "completed"
+
+
+def test_failed_investigation_cannot_be_failed_again(database):
+    session, repository_id, _root = database
+    service = InvestigationService()
+
+    investigation = service.start_investigation(
+        session,
+        repository_id,
+    )
+
+    service.fail_investigation(
+        session,
+        investigation.id,
+        "Static analysis is temporarily unavailable.",
+    )
+
+    with pytest.raises(ValueError, match="Only running investigations"):
+        service.fail_investigation(
+            session,
+            investigation.id,
+            "Investigation failed due to an internal error.",
+        )
+
+    stored = session.get(Investigation, investigation.id)
+
+    assert stored.status == "failed"
+    assert stored.failure_reason == "Static analysis is temporarily unavailable."
+
+
+def test_persist_scan_completes_existing_investigation(database):
+    session, repository_id, root = database
+    service = InvestigationService()
+
+    started = service.start_investigation(
+        session,
+        repository_id,
+    )
+
+    completed = service.persist_scan(
+        session,
+        repository_id,
+        make_scan(root, [make_finding()]),
+        investigation_id=started.id,
+    )
+
+    investigation_count = session.scalar(
+        select(func.count()).select_from(Investigation)
+    )
+
+    assert completed.id == started.id
+    assert completed.status == "completed"
+    assert completed.completed_at is not None
+    assert completed.failure_reason is None
+    assert investigation_count == 1
+
+    stored_finding = get_stored_finding(
+        session,
+        repository_id,
+        "fingerprint-001",
+    )
+
+    assert stored_finding is not None
+    assert (
+        get_disposition(
+            session,
+            started.id,
+            stored_finding.id,
+        )
+        == "new"
+    )

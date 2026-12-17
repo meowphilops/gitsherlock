@@ -307,7 +307,7 @@ def test_investigation_findings_returns_disposition(
     assert data[0]["finding"]["file_path"] == "src/example.py"
 
 
-def test_failed_scan_does_not_create_investigation(
+def test_failed_scan_is_recorded_in_investigation_history(
     client,
     db_session: Session,
     test_user: User,
@@ -339,7 +339,6 @@ def test_failed_scan_does_not_create_investigation(
     )
 
     assert response.status_code == 503
-
     assert response.json()["detail"] == ("Static analysis is temporarily unavailable.")
     assert "Ruff execution failed." not in response.text
 
@@ -347,7 +346,45 @@ def test_failed_scan_does_not_create_investigation(
         select(Investigation).where(Investigation.repository_id == repository.id)
     ).all()
 
-    assert investigations == []
+    assert len(investigations) == 1
+
+    investigation = investigations[0]
+
+    assert investigation.status == "failed"
+    assert investigation.completed_at is not None
+    assert investigation.failure_reason == (
+        "Static analysis is temporarily unavailable."
+    )
+
+    # Verify that failed investigations are visible in API history.
+    history_response = client.get(
+        "/investigations",
+        headers={"X-Test-User-ID": str(test_user.id)},
+    )
+
+    assert history_response.status_code == 200
+
+    history = history_response.json()
+
+    assert len(history) == 1
+    assert history[0]["id"] == investigation.id
+    assert history[0]["status"] == "failed"
+    assert history[0]["failure_reason"] == (
+        "Static analysis is temporarily unavailable."
+    )
+
+    findings = db_session.scalars(
+        select(ORMFinding).where(ORMFinding.repository_id == repository.id)
+    ).all()
+
+    links = db_session.scalars(
+        select(InvestigationFinding).where(
+            InvestigationFinding.investigation_id == investigation.id
+        )
+    ).all()
+
+    assert findings == []
+    assert links == []
 
 
 def test_create_investigation_rejects_nonexistent_repository(
@@ -458,7 +495,10 @@ def test_investigation_rejects_missing_repository_path(
         select(Investigation).where(Investigation.repository_id == repository.id)
     ).all()
 
-    assert investigations == []
+    assert len(investigations) == 1
+    assert investigations[0].status == "failed"
+    assert investigations[0].completed_at is not None
+    assert investigations[0].failure_reason == ("Repository path does not exist.")
 
 
 def test_investigation_rejects_repository_moved_outside_workspace(
@@ -501,14 +541,19 @@ def test_investigation_rejects_repository_moved_outside_workspace(
 
     assert response.status_code == 400
     assert response.json()["detail"] == (
-        "Repository must be located inside the configured workspace."
+        "Repository path is outside the configured workspace."
     )
 
     investigations = db_session.scalars(
         select(Investigation).where(Investigation.repository_id == repository.id)
     ).all()
 
-    assert investigations == []
+    assert len(investigations) == 1
+    assert investigations[0].status == "failed"
+    assert investigations[0].completed_at is not None
+    assert investigations[0].failure_reason == (
+        "Repository path is outside the configured workspace."
+    )
 
 
 def test_investigation_rejects_external_symlink(
@@ -548,11 +593,16 @@ def test_investigation_rejects_external_symlink(
 
     assert response.status_code == 400
     assert response.json()["detail"] == (
-        "Repository must be located inside the configured workspace."
+        "Repository path is outside the configured workspace."
     )
 
     investigations = db_session.scalars(
         select(Investigation).where(Investigation.repository_id == repository.id)
     ).all()
 
-    assert investigations == []
+    assert len(investigations) == 1
+    assert investigations[0].status == "failed"
+    assert investigations[0].completed_at is not None
+    assert investigations[0].failure_reason == (
+        "Repository path is outside the configured workspace."
+    )
